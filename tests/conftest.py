@@ -20,7 +20,7 @@ os.environ.update(
     AIRFLOW__CORE__DAGS_FOLDER=os.path.join(os.path.dirname(__file__), "dags"),
     AIRFLOW__DATABASE__SQL_ALCHEMY_CONN=f"sqlite:///{HOME}/airflow.db",
 )
-KEY = "ima_sk_test_example"
+KEY = "not-a-real-key"
 
 
 class FakeApi:
