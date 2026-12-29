@@ -40,7 +40,10 @@ def test_the_connection_form_asks_for_an_api_key_only(server):
         assert form["relabeling"] == {"password": "API key"}
         assert set(form["hidden_fields"]) == {"host", "schema", "login", "port", "extra"}
         return
-    (form,) = [hook.standard_fields for hook in HookMetaService.hook_meta_data() if hook.connection_type == "imagera"]
+    forms = {hook.connection_type: hook.standard_fields for hook in HookMetaService.hook_meta_data()}
+    if not any(forms.values()):
+        pytest.skip("Airflow 3.0 without Flask AppBuilder shows its plain form for every connection type")
+    form = forms["imagera"]
     assert form.password.title == "API key" and not form.password.hidden
     assert all(field.hidden for field in (form.host, form.url_schema, form.login, form.port))
 
