@@ -1,0 +1,38 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "airflow-provider-imagera"
+version = "0.1.0"
+description = "Make images, videos, audio and 3D models in an Apache Airflow DAG with the Imagera API"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+dependencies = ["apache-airflow>=2.10", "httpx>=0.27"]
+classifiers = [
+    "Framework :: Apache Airflow",
+    "Framework :: Apache Airflow :: Provider",
+    "Programming Language :: Python :: 3",
+]
+
+[project.urls]
+Homepage = "https://imagera.ai"
+Documentation = "https://platform.imagera.ai/docs"
+Source = "https://github.com/alexadams6ix/airflow-provider-imagera"
+
+[project.entry-points.apache_airflow_provider]
+provider_info = "imagera_provider:get_provider_info"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/imagera_provider"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]

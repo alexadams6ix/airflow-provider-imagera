@@ -1,0 +1,44 @@
+name: Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Airflow ${{ matrix.airflow }}, Python ${{ matrix.python }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { airflow: "2.10.5", python: "3.10" }
+          - { airflow: "2.11.2", python: "3.12" }
+          - { airflow: "3.0.6", python: "3.12" }
+          - { airflow: "3.1.8", python: "3.12" }
+          - { airflow: "3.3.2", python: "3.12" }
+          - { airflow: "3.4.1", python: "3.13" }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - name: Install Airflow with its own constraints
+        run: |
+          uv venv --python ${{ matrix.python }}
+          uv pip install "apache-airflow==${{ matrix.airflow }}" httpx pytest \
+            -c "https://raw.githubusercontent.com/apache/airflow/constraints-${{ matrix.airflow }}/constraints-${{ matrix.python }}.txt"
+          uv pip install --no-deps .
+      - run: uv run --no-sync pytest -v
+      - name: The example loads
+        run: uv run --no-sync python src/imagera_provider/example_dags/example_imagera.py
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: uvx ruff check . && uvx ruff format --check .
