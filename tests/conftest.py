@@ -56,6 +56,8 @@ class FakeApi:
         self.plan: list[list[str]] = []  # what the next runs go through; else they are done at once
         self.usd, self.held_usd = 0.01, None
         self.faults: list[tuple] = []  # answers given before the real ones
+        self.file_faults: list[tuple] = []
+        self.result: dict = {}  # laid over the answer of a finished run
 
     def starts(self) -> list[tuple]:
         return [r for r in self.seen if r[0] == "POST" and r[1].startswith("/v1/queue/")]
@@ -63,7 +65,7 @@ class FakeApi:
     def reply(self, method, path, headers, body):
         self.seen.append((method, path, headers, body))
         if path.startswith("/files/"):
-            return 200, b"PNG of a boat", {}
+            return self.file_faults.pop(0) if self.file_faults else (200, b"PNG of a boat", {})
         if headers.get("Authorization") != f"Key {KEY}":
             return 401, {"detail": "This key is not known.", "code": "unauthorized", "retryable": False}, {}
         if self.faults:
@@ -84,7 +86,8 @@ class FakeApi:
             return 200, {"request_id": run["id"], "status": now, **why}, {}
         file = {"url": f"{self.url}/files/boat.png?signed=1", "file_name": "boat.png", "content_type": "image/png"}
         made = {"images": [file], "cost": {"usd": self.usd, "status": "settled"}}
-        return 200, {"request_id": run["id"], "status": "COMPLETED", "model": run["model"], **made}, {}
+        made = {"request_id": run["id"], "status": "COMPLETED", "model": run["model"], **made, **self.result}
+        return 200, made, {}
 
     def start(self, key, model, body):
         if key in self.runs:

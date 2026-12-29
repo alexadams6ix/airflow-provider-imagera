@@ -7,8 +7,8 @@ The API is a paid service; a Test key is free and answers with sample files.
 What it takes care of:
 
 - **A retried task isn't charged twice.** A run is named after its DAG, DAG run, task and input. When the task is tried again
-  or cleared within 24 hours, it finds the run it had already started. Only a failed run is started anew, and failed runs
-  cost nothing.
+  or cleared within 24 hours, it finds the run it had already started. Only a failed or cancelled run is started anew, and
+  those cost nothing.
 - **A price limit per run.** With `max_usd` the task asks the price of this exact input first. Above your limit it fails, and
   nothing is started.
 - **Long videos don't hold a worker.** `deferrable=True` waits in the triggerer.
@@ -69,15 +69,19 @@ Models and their inputs: [platform.imagera.ai/models](https://platform.imagera.a
 
 - `max_usd` counts the higher price that a backup server may ask when a provider fails. The key can have a spending cap of its
   own too; that one holds for all your DAGs together.
-- To make a new file for the same input, start a new DAG run. Clearing the task gives you the first file again.
+- To make a new file for the same input, start a new DAG run. Clearing the task gives you the first file again, for 24 hours.
+  After that a cleared task starts a new run, and that one is charged.
 - A wrong input or a refused key fails the task at once, without its retries. A busy API or a lost line is tried again.
 - Every run carries the tags `airflow`, `dag:…` and `task:…`. `GET /v1/usage?group_by=tag` adds up what each DAG has spent, on
   keys that are billed from an API balance.
-- `save_to` copies the files. Without it you get links, and videos are deleted from your Imagera library after 7 to 90 days,
+- `save_to` copies the files. A folder on S3 needs `apache-airflow-providers-amazon[s3fs]`. Without `save_to` you get links, and videos are deleted from your Imagera library after 7 to 90 days,
   depending on your plan.
 - Inputs that take a picture or a clip want a link. [`POST /v1/files`](https://platform.imagera.ai/docs/files) turns a file of
   yours into one.
-- Killing a task cancels its run while that still waits in the queue. A run that has begun goes on.
+- Killing a task cancels its run while that still waits in the queue. A run that has begun goes on. For a task that waits in
+  the triggerer this needs Airflow 3.4.
+- `files` also holds what a model makes beside its result, under its own name as `kind`: `last_frame`, `usdz_model`. Models
+  that answer with data, such as AI detection, fill `metadata`.
 
 ## Tests
 

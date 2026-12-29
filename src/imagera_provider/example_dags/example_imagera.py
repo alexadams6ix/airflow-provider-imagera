@@ -26,9 +26,9 @@ def example_imagera():
 
     clip = ImageraRunOperator(
         task_id="clip",
-        model="seedance-2-6",
+        model="seedance-2-0-mini",
         input={"prompt": "A slow dolly shot along a shelf of enamel mugs", "duration": "5", "resolution": "720p"},
-        max_usd=2,
+        max_usd=1.5,
         deferrable=True,
         retries=2,
     )

@@ -19,7 +19,11 @@ API_URL = "https://api.imagera.ai"
 KEYS_URL = "https://platform.imagera.ai/keys"
 FINISHED = frozenset({"COMPLETED", "FAILED", "CANCELLED"})
 _ATTEMPTS = 4
-_HOLD_SECONDS = 20  # the API may keep a submit open this long; most images are ready by then
+HOLD_SECONDS = 20  # the API may keep a submit open this long; most images are ready by then
+# When the line drops, that submit is still held, and the same key is refused until it ends: 8 looks, 5 seconds apart.
+_CONFLICT_ATTEMPTS, _CONFLICT_PAUSE = 8, 5
+_AFTER_A_WAIT = frozenset({"idempotency_conflict", "request_not_ready", "workflow_changed"})
+_NEVER_AGAIN = frozenset({"spend_limit_exceeded", "not_implemented"})
 _MOST_RESTARTS = 50
 _FIELDS = (("images", "image"), ("videos", "video"), ("audio", "audio"), ("files", "file"))
 
@@ -65,35 +69,52 @@ class ImageraHook(BaseHook):
         return self._client
 
     def test_connection(self) -> tuple[bool, str]:
-        """The "Test" key of Airflow's connection form. It reads one past request and starts nothing."""
+        """The "Test" key of Airflow's connection form. It reads one past request and starts nothing.
+
+        It asks once and briefly, because the web server waits for it.
+        """
         try:
-            self._call("GET", "/v1/requests", params={"limit": 1})
+            options = {**client_options(self.get_connection(self.imagera_conn_id)), "timeout": 10}
+            with httpx.Client(**options) as client:
+                reply = client.get("/v1/requests", params={"limit": 1})
         except Exception as error:
             return False, str(error)
-        return True, "The key works."
+        return (True, "The key works.") if reply.is_success else (False, problem_of(reply).text)
 
     def price(self, model: str, input: dict[str, Any]) -> Price:
         """What this exact run costs, in US dollars. Nothing is started."""
         found = self._call("POST", f"/v1/estimate/{quote(model, safe='')}", content=_body(input)).json()
+        if found.get("usd") is None or found.get("currency", "usd") != "usd":
+            raise ImageraRefused(f"The API named no price in US dollars for this run of {model}.")
         usd = float(found["usd"])
-        return Price(usd, float(found.get("held_usd") or usd))
+        return Price(usd, max(usd, float(found.get("held_usd") or 0)))
 
     def start(
-        self, model: str, input: dict[str, Any], *, same_as: str = "", tags: tuple[str, ...] = ()
+        self,
+        model: str,
+        input: dict[str, Any],
+        *,
+        same_as: str = "",
+        tags: tuple[str, ...] = (),
+        hold_seconds: int = HOLD_SECONDS,
     ) -> dict[str, Any]:
         """Starts a run, or finds the one that was already started for the same work.
 
         :param same_as: Names the piece of work, for example DAG, DAG run and task. With the same name, model and input,
-            the API hands back the first run within 24 hours and charges once. A run that failed is started anew.
-            Without a name, every call starts a new run.
+            the API hands back the first run within 24 hours and charges once. A run that failed or was cancelled is
+            started anew. Without a name, every call starts a new run.
+        :param tags: At most 10 labels for ``GET /v1/usage?group_by=tag``.
+        :param hold_seconds: How long the API may keep the request open for a quick model. 0 answers at once.
         :returns: ``request_id`` and ``status``.
         """
         body = _body(input)
         name = hashlib.sha256("\n".join([same_as or uuid.uuid4().hex, model, body]).encode()).hexdigest()
         for restart in range(_MOST_RESTARTS):
-            headers = {"Idempotency-Key": f"airflow-{name[:40]}-{restart}", "Prefer": f"wait={_HOLD_SECONDS}"}
-            if tags:
-                headers["Imagera-Tags"] = ",".join(_tag(tag) for tag in tags)
+            headers = {"Idempotency-Key": f"airflow-{name[:40]}-{restart}"}
+            if hold_seconds > 0:
+                headers["Prefer"] = f"wait={hold_seconds}"
+            if labels := [label for label in map(_tag, tags) if label][:10]:
+                headers["Imagera-Tags"] = ",".join(labels)
             reply = self._call("POST", f"/v1/queue/{quote(model, safe='')}", content=body, headers=headers)
             run = reply.json()
             found = {"request_id": run["request_id"], "status": run["status"]}
@@ -121,21 +142,26 @@ class ImageraHook(BaseHook):
             time.sleep(poll_interval)
 
     def result(self, request_id: str) -> dict[str, Any]:
-        """The files of a finished run. Raises when it failed; failed runs cost nothing."""
+        """The files of a finished run. Raises when it failed, which costs nothing, or when it is still going."""
         now = self.status(request_id)
         if now["status"] in ("FAILED", "CANCELLED"):
             why = now.get("error") or {}
             text = f"The run {request_id} ended as {now['status']}: {why.get('message') or 'no reason given'}"
             kind = ImageraRefused if why.get("code") in ("content_policy", "invalid_request") else ImageraError
             raise kind(f"{text} It was not charged.")
+        if now["status"] != "COMPLETED":
+            raise ImageraError(f"The run {request_id} is not finished yet: {now['status']}")
         run = self._call("GET", f"/v1/queue/requests/{quote(request_id, safe='')}").json()
+        made = [(kind, item) for field, kind in _FIELDS for item in run.get(field) or []]
+        made += (run.get("extras") or {}).items()  # such as last_frame or usdz_model
         files = [
             {"kind": kind, "url": item["url"], "file_name": item.get("file_name"), "type": item.get("content_type")}
-            for field, kind in _FIELDS
-            for item in run.get(field) or []
+            for kind, item in made
         ]
         cost = run.get("cost") or {}
-        return {"request_id": request_id, "model": run.get("model"), "files": files, "usd": cost.get("usd")}
+        found = {"request_id": request_id, "model": run.get("model"), "files": files, "usd": cost.get("usd")}
+        # Some models answer with data instead of a file, for example whether a picture was made by AI.
+        return {**found, "metadata": run["metadata"]} if run.get("metadata") else found
 
     def cancel(self, request_id: str) -> bool:
         """Cancels a run that still waits in the queue. One that has begun goes on: then this is False."""
@@ -149,20 +175,22 @@ class ImageraHook(BaseHook):
     def _call(self, method: str, path: str, **request: Any) -> httpx.Response:
         """One request, sent again when the line drops or the API is busy. A start repeats under the same key."""
         client = self.get_conn()
-        for attempt in range(1, _ATTEMPTS + 1):
+        for attempt in range(1, _CONFLICT_ATTEMPTS + 1):
             try:
                 reply = client.request(method, path, **request)
             except httpx.TransportError as error:
-                if attempt == _ATTEMPTS:
+                if attempt >= _ATTEMPTS:
                     raise ImageraError(f"No answer from the Imagera API: {error}") from error
                 time.sleep(2**attempt)
                 continue
-            if reply.is_success:
+            # 202 is the good answer to a start, and "not ready" to a question for the result.
+            if reply.is_success and not (method == "GET" and reply.status_code == 202):
                 return reply
             problem = problem_of(reply)
-            if attempt == _ATTEMPTS or not problem.again:
+            held = problem.code == "idempotency_conflict"
+            if not problem.again or attempt >= (_CONFLICT_ATTEMPTS if held else _ATTEMPTS):
                 raise (ImageraError if problem.again else ImageraRefused)(problem.text)
-            time.sleep(problem.pause or 2**attempt)
+            time.sleep(max(problem.pause, _CONFLICT_PAUSE) if held else problem.pause or 2**attempt)
         raise AssertionError("unreachable")
 
 
@@ -171,6 +199,7 @@ class Problem(NamedTuple):
     again: bool
     """The same request may work after a pause."""
     pause: float
+    code: str
 
 
 def problem_of(reply: httpx.Response) -> Problem:
@@ -182,11 +211,11 @@ def problem_of(reply: httpx.Response) -> Problem:
     said = said if isinstance(said, dict) else {}
     text = said.get("detail") or said.get("title") or f"The Imagera API answered HTTP {reply.status_code}."
     fields = [f"{e.get('path') or 'input'}: {e.get('message')}" for e in said.get("errors") or []]
-    busy = reply.status_code in (408, 429) or reply.status_code >= 500 or said.get("code") == "idempotency_conflict"
+    code = str(said.get("code") or "")
+    busy = reply.status_code in (408, 429) or reply.status_code >= 500 or code in _AFTER_A_WAIT
+    again = bool(said.get("retryable", busy)) and code not in _NEVER_AGAIN
     after = reply.headers.get("Retry-After", "")
-    return Problem(
-        " ".join([text, *fields]), bool(said.get("retryable", busy)), min(float(after), 60) if after.isdigit() else 0
-    )
+    return Problem(" ".join([text, *fields]), again, min(float(after), 60) if after.isdigit() else 0, code)
 
 
 def client_options(connection: Any) -> dict[str, Any]:
@@ -202,7 +231,7 @@ def client_options(connection: Any) -> dict[str, Any]:
             "Content-Type": "application/json",
             "User-Agent": f"airflow-provider-imagera/{__version__}",
         },
-        "timeout": httpx.Timeout(_HOLD_SECONDS + 40, connect=15),
+        "timeout": httpx.Timeout(HOLD_SECONDS + 40, connect=15),
     }
 
 
@@ -212,5 +241,5 @@ def _body(input: dict[str, Any]) -> str:
 
 
 def _tag(text: str) -> str:
-    """Tags take lowercase letters, digits and _ . : - and at most 64 of them."""
-    return re.sub(r"[^a-z0-9_.:-]+", "-", text.lower())[:64]
+    """Tags take lowercase letters, digits and _ . : - and at most 64 of them. The first is a letter or a digit."""
+    return re.sub(r"[^a-z0-9_.:-]+", "-", text.lower()).lstrip("_.:-")[:64]
