@@ -39,7 +39,7 @@ class ImageraRunTrigger(BaseTrigger):
         yield TriggerEvent({"request_id": self.request_id, "error": error, "refused": refused})
 
     async def on_kill(self) -> None:
-        """Airflow 3.4 and newer call this when somebody ends or clears the waiting task."""
+        """Airflow 3.3 and newer call this when somebody ends or clears the waiting task."""
         async with httpx.AsyncClient(**client_options(await connection_in_trigger(self.imagera_conn_id))) as client:
             await client.put(f"/v1/queue/requests/{quote(self.request_id, safe='')}/cancel")
 

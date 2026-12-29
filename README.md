@@ -79,7 +79,7 @@ Models and their inputs: [platform.imagera.ai/models](https://platform.imagera.a
 - Inputs that take a picture or a clip want a link. [`POST /v1/files`](https://platform.imagera.ai/docs/files) turns a file of
   yours into one.
 - Killing a task cancels its run while that still waits in the queue. A run that has begun goes on. For a task that waits in
-  the triggerer this needs Airflow 3.4.
+  the triggerer this needs Airflow 3.3.
 - `files` also holds what a model makes beside its result, under its own name as `kind`: `last_frame`, `usdz_model`. Models
   that answer with data, such as AI detection, fill `metadata`.
 

@@ -329,7 +329,7 @@ def test_a_waiting_task_that_is_killed_cancels_its_run(api):
     from airflow import __version__
 
     # The name that Airflow calls. If it goes away again, the README is wrong.
-    assert hasattr(BaseTrigger, "on_kill") == (tuple(map(int, __version__.split(".")[:2])) >= (3, 4))
+    assert hasattr(BaseTrigger, "on_kill") == (tuple(map(int, __version__.split(".")[:2])) >= (3, 3))
 
 
 def test_a_wait_has_an_end(api):
