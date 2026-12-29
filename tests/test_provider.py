@@ -29,14 +29,28 @@ def operator(**given):
     return ImageraRunOperator(**{"task_id": "draw", "model": "z-image", "input": BOAT, "poll_interval": 0.01, **given})
 
 
+def test_the_connection_form_asks_for_an_api_key_only(server):
+    # First in this file, as in a web server: Airflow 3.0 and 3.1 keep what the first caller has loaded.
+    try:
+        from airflow.api_fastapi.core_api.services.ui.connections import HookMetaService
+    except ImportError:  # Airflow 2
+        from airflow.providers_manager import ProvidersManager
+
+        form = ProvidersManager().field_behaviours["imagera"]
+        assert form["relabeling"] == {"password": "API key"}
+        assert set(form["hidden_fields"]) == {"host", "schema", "login", "port", "extra"}
+        return
+    (form,) = [hook.standard_fields for hook in HookMetaService.hook_meta_data() if hook.connection_type == "imagera"]
+    assert form.password.title == "API key" and not form.password.hidden
+    assert all(field.hidden for field in (form.host, form.url_schema, form.login, form.port))
+
+
 def test_airflow_finds_the_provider_and_its_connection_type(server):
     from airflow.providers_manager import ProvidersManager
 
     manager = ProvidersManager()
     assert manager.providers["airflow-provider-imagera"].version == "0.1.0"
     assert manager.hooks["imagera"].hook_name == "Imagera"
-    behaviour = manager.field_behaviours["imagera"]
-    assert behaviour["relabeling"] == {"password": "API key"}
 
 
 def test_a_sensor_leaves_the_worker_and_looks_again(api):
