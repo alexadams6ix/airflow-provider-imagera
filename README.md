@@ -55,7 +55,7 @@ The task hands this on through XCom:
 ```
 
 One picture per product is a mapped task: `ImageraRunOperator.partial(task_id="pictures", model="z-image").expand(input=rows)`.
-[`example_imagera.py`](src/imagera_provider/example_dags/example_imagera.py) does that and makes a clip beside it.
+[`example_imagera.py`](https://github.com/alexadams6ix/airflow-provider-imagera/blob/main/src/imagera_provider/example_dags/example_imagera.py) does that and makes a clip beside it.
 
 | | |
 |---|---|
