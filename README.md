@@ -18,7 +18,7 @@ What it takes care of:
 ## Install
 
 ```bash
-pip install https://github.com/alexadams6ix/airflow-provider-imagera/releases/download/0.1.0/airflow_provider_imagera-0.1.0-py3-none-any.whl
+pip install airflow-provider-imagera
 ```
 
 Create a key at [platform.imagera.ai/keys](https://platform.imagera.ai/keys). Then add a connection of the type **Imagera** with
